@@ -5,6 +5,15 @@
 {% for n, l, cls in [(stats.total,'Total orders',''),(stats.pending,'Awaiting Confirmation','warn'),(stats.awaiting,'Awaiting payment',''),(stats.accepted,'Confirmed',''),(stats.delivered,'Completed deliveries',''),(stats.cancelled,'Cancelled / rejected',''),('₹'~(stats.sales|money),'Total sales (delivered)',''),(stats.today,'Orders today',''),(stats.pending_deliveries,'Pending deliveries',''),(stats.refunds_pending,'Refunds pending','warn'),(stats.cancel_requests,'Cancel requests','warn')] %}
 <div class="card stat {{ cls }}"><div class="n">{{ n }}</div><div class="l">{{ l }}</div></div>{% endfor %}
 </div>
+
+{% if stats.cod_pending > 0 or stats.cod_delivered_today > 0 %}
+<div class="cards" style="margin-top:.8rem">
+<div class="card stat"><div class="n">₹{{ (stats.cod_pending|money) }}</div><div class="l">COD Cash Pending Collection</div></div>
+<div class="card stat ok"><div class="n">₹{{ (stats.cod_delivered_today|money) }}</div><div class="l">COD Collected Today</div></div>
+<div class="card stat warn"><div class="n">₹{{ ((stats.cod_pending - stats.cod_delivered_today)|money) }}</div><div class="l">Outstanding</div></div>
+</div>
+{% endif %}
+
 {% if stats.pending %}<p><a class="btn alt" href="/admin/orders?view=new">📞 {{ stats.pending }} order(s) waiting for your confirmation</a></p>{% endif %}
 {% if stats.cancel_requests %}<p><a class="btn danger" href="/admin/orders?view=cancel_requests">⚠ {{ stats.cancel_requests }} customer(s) asking to cancel a dispatched order</a></p>{% endif %}
 {% if stats.refunds_pending %}<p><a class="btn ghost" href="/admin/orders?view=refund_pending">{{ stats.refunds_pending }} refund(s) not yet confirmed</a></p>{% endif %}

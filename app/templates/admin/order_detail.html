@@ -6,11 +6,20 @@
 {% if o.confirmed_at %}<p class="muted">Confirmed by {{ o.confirmed_by }} on {{ o.confirmed_at|fdt }} IST</p>{% endif %}
 {% if o.status == 'PENDING' %}
 <div class="card" style="border-left:5px solid var(--yellow)"><b>{% if o.payment_method == 'COD' %}Cash on Delivery. Call the customer on {{ o.contact_phone|phone }} and verify the name, address, product, quantity and delivery date. Confirm only when they really want this order.{% else %}Paid online. Please confirm this order.{% endif %}</b>
-<div class="inline" style="margin-top:.7rem"><form method="post" action="/admin/orders/{{ o.id }}/status" style="flex:0"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="new_status" value="ACCEPTED"><button class="btn">Confirm Order</button></form>
-<form method="post" action="/admin/orders/{{ o.id }}/status" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="new_status" value="REJECTED"><div><input name="reason" required maxlength="300" placeholder="Reason (e.g. could not reach customer)"></div><button class="btn danger">Reject Order</button></form></div>
+<div class="inline" style="margin-top:.7rem">
+<form method="post" action="/admin/orders/{{ o.id }}/status" style="flex:0"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="new_status" value="ACCEPTED"><button class="btn">Confirm Order</button></form>
+<form method="post" action="/admin/orders/{{ o.id }}/status" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="new_status" value="REJECTED"><div><input name="reason" required maxlength="300" placeholder="Reason (e.g. could not reach customer)"></div><button class="btn danger">Reject Order</button></form>
+{% if o.payment_method == 'COD' %}
+<form method="post" action="/admin/orders/{{ o.id }}/cod/resend-verification" class="inline" style="margin-left:.5rem"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn alt">Resend Verification</button></form>
+<p class="muted" style="margin-top:.3rem">Customer verification: {% if o.cod_verification_method %}{{ o.cod_verification_method }} sent {{ o.cod_verification_sent_at|fdt if o.cod_verification_sent_at else '' }}{% if o.cod_verification_expires_at %} (expires {{ o.cod_verification_expires_at|fdt }}){% endif %}{% else %}Not started{% endif %}</p>
+{% endif %}
+</div>
 <p class="muted">If you cannot reach the customer, leave the order as it is - it stays unconfirmed (never confirmed silently).</p></div>
 {% elif o.status in ('ACCEPTED','DISPATCHED') %}
 <div class="card inline"><form method="post" action="/admin/orders/{{ o.id }}/status" style="flex:0"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="new_status" value="{{ 'DISPATCHED' if o.status == 'ACCEPTED' else 'DELIVERED' }}"><button class="btn">{{ 'Mark Dispatched' if o.status == 'ACCEPTED' else 'Mark Delivered' }}</button></form>
+{% if o.status == 'DISPATCHED' and o.payment_method == 'COD' %}
+<form method="post" action="/admin/orders/{{ o.id }}/cod/collect" class="inline" style="margin-left:.5rem" onsubmit="return confirm('Mark cash collected and order delivered?')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn success">Mark Cash Collected & Deliver</button></form>
+{% endif %}
 <form method="post" action="/admin/orders/{{ o.id }}/status" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="new_status" value="CANCELLED"><div><input name="reason" maxlength="300" placeholder="Reason for cancelling (optional)"></div><button class="btn danger">Cancel Order</button></form></div>
 {% endif %}
 <div class="grid2">

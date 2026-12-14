@@ -11,14 +11,15 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.i18n import CMD_BACK, CMD_CANCEL, CMD_LANG, CMD_MENU, CMD_RESTART, GREETINGS, WEEKDAYS, WELCOME, t
 from app.models import Conversation, Customer, DeliveryArea, DeliveryDate, MessageLog, Order, Product
 from app.services import cancellation, delivery, notifications, payments
 from app.services.catalog import active_products, orderable_products, validate_quantity
+from app.services.cod_verification import CODVerificationError, verify_otp, verify_button, MAX_ATTEMPTS
+from app.config import get_settings
 from app.services.core import get_all_settings, get_setting
 from app.services.gateways import GatewayError
 from app.services.messaging import InMessage, Option, OutMessage, send_messages
@@ -40,6 +41,7 @@ ORDER_CONFIRMED, HUMAN_SUPPORT = "ORDER_CONFIRMED", "HUMAN_SUPPORT"
 PAYMENT_METHOD, PAYMENT_PENDING = "PAYMENT_METHOD", "PAYMENT_PENDING"
 CANCEL_SELECT, CANCEL_CONFIRM = "CANCEL_SELECT", "CANCEL_CONFIRM"
 SAVED_DETAILS = "SAVED_DETAILS"
+COD_VERIFICATION = "COD_VERIFICATION"
 
 ORDERING_STATES = {PRODUCT_SELECTION, QUANTITY_SELECTION, QUANTITY_CUSTOM, DELIVERY_DATE_SELECTION,
                    DELIVERY_SLOT_SELECTION, CUSTOMER_NAME, PHONE_CONFIRMATION, PHONE_ENTRY,
@@ -48,9 +50,9 @@ ORDERING_STATES = {PRODUCT_SELECTION, QUANTITY_SELECTION, QUANTITY_CUSTOM, DELIV
 OPTION_STATES = {LANGUAGE_SELECTION, MAIN_MENU, PRODUCT_SELECTION, QUANTITY_SELECTION,
                  DELIVERY_DATE_SELECTION, DELIVERY_SLOT_SELECTION, PHONE_CONFIRMATION,
                  VILLAGE_SELECTION, PAYMENT_METHOD, PAYMENT_PENDING, ORDER_REVIEW, EDIT_SELECTION,
-                 CANCEL_SELECT, CANCEL_CONFIRM, SAVED_DETAILS}
-NUMERIC_INPUT_STATES = {QUANTITY_SELECTION}  # typing a number here means "kg", not "option #"
-NO_HISTORY = {LANGUAGE_SELECTION, ORDER_CONFIRMED, HUMAN_SUPPORT, PAYMENT_PENDING, CANCEL_SELECT, CANCEL_CONFIRM}
+                 CANCEL_SELECT, CANCEL_CONFIRM, SAVED_DETAILS, COD_VERIFICATION}
+NUMERIC_INPUT_STATES = {QUANTITY_SELECTION, COD_VERIFICATION}  # typing a number here means "kg", not "option #"
+NO_HISTORY = {LANGUAGE_SELECTION, ORDER_CONFIRMED, HUMAN_SUPPORT, PAYMENT_PENDING, CANCEL_SELECT, CANCEL_CONFIRM, COD_VERIFICATION}
 CANCEL_IDS = {"cancel_yes", "cancel_no"}
 DRAFT_KEYS = ["product_id", "qty", "date", "slot_id", "name", "phone", "alt_phone", "area_id",
               "address", "landmark", "draft_id", "editing", "payment_method"]
@@ -510,9 +512,121 @@ class Engine:
         return self.goto(ctx, ORDER_REVIEW)
 
     def cod_available(self, ctx) -> bool:
-        return get_setting(ctx.db, "cod_enabled").lower() == "true" and bool(ctx.customer.cod_allowed)
+        """Check if COD is available for this customer considering all risk controls."""
+        # Global and per-customer switches
+        if get_setting(ctx.db, "cod_enabled").lower() != "true":
+            return False
+        if not ctx.customer.cod_allowed:
+            return False
+        
+        # Area-based COD enable
+        if ctx.customer.village_id:
+            area = ctx.db.get(DeliveryArea, ctx.customer.village_id)
+            if area and not area.cod_enabled:
+                return False
+        
+        # First-order prepay requirement
+        if get_setting(ctx.db, "cod_first_order_prepay").lower() == "true":
+            past_orders = ctx.db.scalar(
+                select(func.count(Order.id)).where(
+                    Order.customer_id == ctx.customer.id,
+                    Order.status.in_(["ACCEPTED", "DISPATCHED", "DELIVERED"])
+                )
+            )
+            if (past_orders or 0) == 0:
+                return False
+        
+        # Failed delivery penalty
+        failed_limit = int(get_setting(ctx.db, "cod_failed_delivery_limit") or "2")
+        if ctx.customer.cod_failed_deliveries >= failed_limit:
+            return False
+        
+        # Per-order amount limit
+        draft_total = Decimal("0")
+        if ctx.data.get("product_id") and ctx.data.get("qty"):
+            product = ctx.db.get(Product, ctx.data["product_id"])
+            area = ctx.db.get(DeliveryArea, ctx.data.get("area_id"))
+            if product and area:
+                qty = Decimal(str(ctx.data["qty"]))
+                draft_total = q2(qty * Decimal(product.price_per_kg)) + q2(area.delivery_charge)
+        max_order = Decimal(get_setting(ctx.db, "cod_max_order_amount") or "2000")
+        if draft_total and draft_total > max_order:
+            return False
+        
+        # Monthly spending limit - check and reset if new month
+        self._maybe_reset_monthly_cod(ctx)
+        max_monthly = Decimal(get_setting(ctx.db, "cod_max_monthly_amount") or "5000")
+        if ctx.customer.cod_total_this_month + draft_total > max_monthly:
+            return False
+        
+        return True
+    
+    def cod_availability_reason(self, ctx) -> str | None:
+        """Return i18n key explaining why COD is not available, or None if available."""
+        if get_setting(ctx.db, "cod_enabled").lower() != "true":
+            return None  # global off - don't show COD option at all
+        if not ctx.customer.cod_allowed:
+            return None  # per-customer off - don't show COD option at all
+        
+        # Area-based COD enable
+        if ctx.customer.village_id:
+            area = ctx.db.get(DeliveryArea, ctx.customer.village_id)
+            if area and not area.cod_enabled:
+                return "cod_limit_area_disabled"
+        
+        # First-order prepay requirement
+        if get_setting(ctx.db, "cod_first_order_prepay").lower() == "true":
+            past_orders = ctx.db.scalar(
+                select(func.count(Order.id)).where(
+                    Order.customer_id == ctx.customer.id,
+                    Order.status.in_(["ACCEPTED", "DISPATCHED", "DELIVERED"])
+                )
+            )
+            if (past_orders or 0) == 0:
+                return "cod_limit_first_order"
+        
+        # Failed delivery penalty
+        failed_limit = int(get_setting(ctx.db, "cod_failed_delivery_limit") or "2")
+        if ctx.customer.cod_failed_deliveries >= failed_limit:
+            return "cod_limit_failed_delivery"
+        
+        # Per-order amount limit
+        draft_total = Decimal("0")
+        if ctx.data.get("product_id") and ctx.data.get("qty"):
+            product = ctx.db.get(Product, ctx.data["product_id"])
+            area = ctx.db.get(DeliveryArea, ctx.data.get("area_id"))
+            if product and area:
+                qty = Decimal(str(ctx.data["qty"]))
+                draft_total = q2(qty * Decimal(product.price_per_kg)) + q2(area.delivery_charge)
+        max_order = Decimal(get_setting(ctx.db, "cod_max_order_amount") or "2000")
+        if draft_total and draft_total > max_order:
+            return "cod_limit_order_amount"
+        
+        # Monthly spending limit
+        self._maybe_reset_monthly_cod(ctx)
+        max_monthly = Decimal(get_setting(ctx.db, "cod_max_monthly_amount") or "5000")
+        if ctx.customer.cod_total_this_month + draft_total > max_monthly:
+            return "cod_limit_monthly"
+        
+        return None
+    
+    def _maybe_reset_monthly_cod(self, ctx) -> None:
+        """Reset monthly COD total if we're in a new month."""
+        from datetime import date
+        today = date.today()
+        if ctx.customer.cod_last_month_reset and ctx.customer.cod_last_month_reset.month != today.month:
+            ctx.customer.cod_total_this_month = Decimal("0")
+            ctx.customer.cod_last_month_reset = today
+            ctx.db.commit()
 
     def p_payment_method(self, ctx):
+        """Show payment method options. If COD not available, show only online with explanation."""
+        cod_reason = self.cod_availability_reason(ctx)
+        if cod_reason:
+            # COD not available - show only online with explanation
+            return [OutMessage("text", t(cod_reason, ctx.lang, max=money(get_settings().cod_max_order_amount))),
+                    OutMessage("buttons", t("pay_method_q", ctx.lang), [Option("pay_online", t("btn_pay_online", ctx.lang))])]
+        
         opts = [Option("pay_online", t("btn_pay_online", ctx.lang)), Option("pay_cod", t("btn_pay_cod", ctx.lang))]
         return [OutMessage("buttons", t("pay_method_q", ctx.lang), opts)]
 
@@ -521,6 +635,24 @@ class Engine:
         if order is None or order.payment is None:
             return self.goto(ctx, MAIN_MENU, push=False)
         return [self.pay_cta(ctx, order)]
+
+    def p_cod_verification(self, ctx):
+        order = ctx.db.scalar(select(Order).where(Order.order_code == ctx.data.get("last_order", "")))
+        if order is None or order.payment_method != "COD" or order.status != "PENDING":
+            return self.goto(ctx, MAIN_MENU, push=False)
+
+        if order.cod_verification_method == "OTP":
+            return [self.free_text(ctx, t("cod_verify_otp_prompt", ctx.lang))]
+        elif order.cod_verification_method == "BUTTON":
+            opts = [
+                Option("cod_confirm_yes", t("btn_cod_confirm_yes", ctx.lang)),
+                Option("cod_confirm_no", t("btn_cod_confirm_no", ctx.lang)),
+            ]
+            return [OutMessage("buttons", t("cod_verify_button", ctx.lang, order_id=order.order_code,
+                                         farm=get_setting(ctx.db, "farm_name"),
+                                         product=order.items[0].name(ctx.lang) if order.items else "",
+                                         total=money(order.total), date=fmt_date(order.delivery_date)), opts)]
+        return self.goto(ctx, MAIN_MENU, push=False)
 
     def pay_cta(self, ctx, order) -> OutMessage:
         """The payment link as a real "Pay ₹150" button (not a raw URL in a wall of text)."""
@@ -767,6 +899,10 @@ class Engine:
     def on_payment_method(self, ctx, choice, text):
         if choice not in ("pay_online", "pay_cod"):
             return [self.txt(ctx, "unexpected")] + self.prompt(ctx, PAYMENT_METHOD)
+        if choice == "pay_cod":
+            cod_reason = self.cod_availability_reason(ctx)
+            if cod_reason:
+                return [self.txt(ctx, cod_reason, max=money(get_settings().cod_max_order_amount))] + self.prompt(ctx, PAYMENT_METHOD)
         ctx.data["payment_method"] = "COD" if choice == "pay_cod" else "ONLINE"
         return self.goto(ctx, ORDER_REVIEW)
 
@@ -790,6 +926,69 @@ class Engine:
         if order is None:
             return self.goto(ctx, MAIN_MENU, push=False)
         return self.finish_cancel(ctx, cancellation.customer_cancel_order(ctx.db, order.id))
+
+    def on_cod_verification(self, ctx, choice, text):
+        """Handle COD verification via OTP or button."""
+        order = ctx.db.scalar(select(Order).where(Order.order_code == ctx.data.get("last_order", "")))
+        if order is None or order.payment_method != "COD" or order.status != "PENDING":
+            return self.goto(ctx, MAIN_MENU, push=False)
+
+        # Check if verification expired
+        if order.cod_verification_expires_at and utcnow() > order.cod_verification_expires_at:
+            self.clear_draft(ctx)
+            ctx.conv.state = MAIN_MENU
+            return [self.txt(ctx, "cod_verify_expired")] + self.goto(ctx, MAIN_MENU, push=False)
+
+        if order.cod_verification_method == "OTP":
+            # Expect numeric OTP input
+            digits = text.translate(TELUGU_DIGITS)
+            if not digits.isdigit() or len(digits) != 4:
+                return [self.txt(ctx, "cod_verify_otp_prompt")] + self.prompt(ctx, COD_VERIFICATION)
+            try:
+                verify_otp(ctx.db, order, digits)
+            except CODVerificationError as e:
+                if e.code == "invalid_otp":
+                    remaining = MAX_ATTEMPTS - order.cod_verification_attempts
+                    return [self.txt(ctx, "cod_verify_invalid_otp", remaining=remaining)] + self.prompt(ctx, COD_VERIFICATION)
+                if e.code == "max_attempts":
+                    self.clear_draft(ctx)
+                    ctx.conv.state = MAIN_MENU
+                    return [self.txt(ctx, "cod_verify_max_attempts")] + self.goto(ctx, MAIN_MENU, push=False)
+                if e.code == "expired":
+                    self.clear_draft(ctx)
+                    ctx.conv.state = MAIN_MENU
+                    return [self.txt(ctx, "cod_verify_expired")] + self.goto(ctx, MAIN_MENU, push=False)
+                return [self.txt(ctx, "unexpected")] + self.prompt(ctx, COD_VERIFICATION)
+            # Verified successfully
+            self.clear_draft(ctx)
+            ctx.conv.state = ORDER_CONFIRMED
+            return [self.txt(ctx, "cod_verify_confirmed", order_id=order.order_code)]
+
+        elif order.cod_verification_method == "BUTTON":
+            # Handle button press
+            if choice == "cod_confirm_yes":
+                try:
+                    verify_button(ctx.db, order, True)
+                except CODVerificationError as e:
+                    if e.code == "expired":
+                        self.clear_draft(ctx)
+                        ctx.conv.state = MAIN_MENU
+                        return [self.txt(ctx, "cod_verify_expired")] + self.goto(ctx, MAIN_MENU, push=False)
+                    return [self.txt(ctx, "unexpected")] + self.prompt(ctx, COD_VERIFICATION)
+                self.clear_draft(ctx)
+                ctx.conv.state = ORDER_CONFIRMED
+                return [self.txt(ctx, "cod_verify_confirmed", order_id=order.order_code)]
+            elif choice == "cod_confirm_no":
+                try:
+                    verify_button(ctx.db, order, False)
+                except CODVerificationError:
+                    pass
+                self.clear_draft(ctx)
+                ctx.conv.state = MAIN_MENU
+                return [self.txt(ctx, "cod_verify_declined", order_id=order.order_code)] + self.goto(ctx, MAIN_MENU, push=False)
+            return [self.txt(ctx, "unexpected")] + self.prompt(ctx, COD_VERIFICATION)
+
+        return self.prompt(ctx, COD_VERIFICATION)
 
     def on_order_review(self, ctx, choice, text):
         if choice == "edit_order":
@@ -833,14 +1032,18 @@ class Engine:
         except OrderError as e:
             return self.confirm_failed(ctx, e)
         if method == "COD":
+            # Start automated verification instead of waiting for admin call
+            from app.services.cod_verification import start_verification
+            try:
+                start_verification(ctx.db, order, method="BUTTON")  # Default to button confirmation
+            except Exception as exc:
+                log.error("Failed to start COD verification for %s: %s", order.order_code, exc)
             if created:
                 notifications.notify_admin_new_order(ctx.db, order)
-            msg = OutMessage("text", t("cod_received", ctx.lang, farm=get_setting(ctx.db, "farm_name"),
-                                       order_id=order.order_code))
             self.clear_draft(ctx)
             ctx.data["last_order"] = order.order_code
-            ctx.conv.state = ORDER_CONFIRMED
-            return [msg]
+            ctx.conv.state = COD_VERIFICATION
+            return self.prompt(ctx, COD_VERIFICATION)
         return self.begin_payment(ctx, order, created)
 
     def begin_payment(self, ctx, order, created: bool):

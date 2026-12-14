@@ -341,4 +341,12 @@ def run_maintenance(db: Session, limit: int = 50) -> int:
         except Exception:
             log.exception("sweep refund sync failed for payment %s", pid)
             db.rollback()
-    return len(open_ids) + len(refund_ids) + len(unrefunded_ids)
+    # Check expired COD verifications
+    try:
+        from app.services.cod_verification import check_expired_verifications
+        cod_expired = check_expired_verifications(db, limit)
+    except Exception:
+        log.exception("COD expired verification check failed")
+        db.rollback()
+        cod_expired = 0
+    return len(open_ids) + len(refund_ids) + len(unrefunded_ids) + cod_expired

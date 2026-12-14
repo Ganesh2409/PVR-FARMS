@@ -94,6 +94,7 @@ def client(db):
 def allow_cod(db, phone="919000000001"):
     """Switch Cash on Delivery on globally and for this customer (it is off by default)."""
     set_setting(db, "cod_enabled", "true")
+    set_setting(db, "cod_first_order_prepay", "false")  # disable first-order prepay for tests
     c = db.query(Customer).filter_by(whatsapp_number=phone).first()
     if c is None:
         c = Customer(whatsapp_number=phone, channel="simulator")

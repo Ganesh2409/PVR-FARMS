@@ -23,11 +23,15 @@
 <tr><td><input form="fsn" name="name_en" placeholder="New slot"></td><td><input form="fsn" name="name_te"></td><td><input form="fsn" name="max_orders" type="number" min="1" style="width:80px"></td><td><input form="fsn" name="sort_order" type="number" value="0" style="width:70px"></td><td></td>
 <td>{{ rowform('fsn', '/admin/delivery/slots') }}<button form="fsn" class="btn sm">Add</button></td></tr></table></div>
 
-<h2>Villages &amp; delivery charges</h2><div class="tablewrap"><table><tr><th>English</th><th>తెలుగు</th><th>Charge ₹</th><th>Active</th><th></th></tr>
+<h2>Villages &amp; delivery charges</h2><div class="tablewrap"><table><tr><th>English</th><th>తెలుగు</th><th>Charge ₹</th><th>Active</th><th>COD</th><th></th></tr>
 {% for a in areas %}{% set f = 'fa' ~ a.id %}<tr>
 <td><input form="{{ f }}" name="name_en" value="{{ a.name_en }}"></td><td><input form="{{ f }}" name="name_te" value="{{ a.name_te }}"></td>
 <td><input form="{{ f }}" name="delivery_charge" inputmode="decimal" value="{{ a.delivery_charge|money }}" style="width:90px"></td>
-<td><input form="{{ f }}" type="checkbox" name="is_active" {{ 'checked' if a.is_active }}></td><td>{{ rowform(f, '/admin/delivery/areas', a.id) }}<button form="{{ f }}" class="btn sm ghost">Save</button></td></tr>{% endfor %}
+<td><input form="{{ f }}" type="checkbox" name="is_active" {{ 'checked' if a.is_active }}></td>
+<td><input form="{{ f }}" type="checkbox" name="cod_enabled" {{ 'checked' if a.cod_enabled }}></td>
+<td>{{ rowform(f, '/admin/delivery/areas', a.id) }}<button form="{{ f }}" class="btn sm ghost">Save</button></td></tr>{% endfor %}
 <tr><td><input form="fan" name="name_en" placeholder="New village"></td><td><input form="fan" name="name_te"></td>
-<td><input form="fan" name="delivery_charge" inputmode="decimal" value="0" style="width:90px"></td><td></td><td>{{ rowform('fan', '/admin/delivery/areas') }}<button form="fan" class="btn sm">Add</button></td></tr></table></div>
+<td><input form="fan" name="delivery_charge" inputmode="decimal" value="0" style="width:90px"></td><td></td>
+<td><input form="fan" type="checkbox" name="cod_enabled" checked></td>
+<td>{{ rowform('fan', '/admin/delivery/areas') }}<button form="fan" class="btn sm">Add</button></td></tr></table></div>
 {% endblock %}

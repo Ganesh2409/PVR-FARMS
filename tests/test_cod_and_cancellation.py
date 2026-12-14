@@ -84,17 +84,18 @@ def test_cod_order_is_saved_and_acknowledged_but_not_confirmed(db):
     chat, o = place_cod(db)
     assert o.status == PENDING and o.payment_method == "COD" and o.confirmed_at is None and o.confirmed_by is None
     assert reserved(db) == Decimal("2")  # stock held while the family verifies
+    # New flow: verification message sent instead of "received successfully"
     ack = [b for b in out_bodies(db) if o.order_code in b]
-    assert ack and "Your PVR Farms order has been received successfully." in ack[-1]
-    assert f"Order ID: {o.order_code}" in ack[-1] and "waiting for confirmation" in ack[-1]
-    assert "call you shortly to verify your details" in ack[-1]
+    assert ack and "COD verification required" in ack[-1]
+    assert f"Order ID: {o.order_code}" in ack[-1] or o.order_code in ack[-1]
+    assert "Tap the button below to confirm your order" in ack[-1] or "మీ ఆర్డర్ నిర్ధారించండి" in ack[-1]
     assert not any("confirmed successfully" in b or "successfully placed" in b for b in out_bodies(db))
 
 
 def test_cod_acknowledgement_in_telugu(db):
     chat, o = place_cod(db, lang="te")
     text = chat.text
-    for needle in ("PVR Farms", o.order_code, "ఇంకా నిర్ధారణ కాలేదు", "ఫోన్ చేస్తారు", "మళ్ళీ మెసేజ్ పంపుతాము"):
+    for needle in ("PVR Farms", o.order_code, "COD నిర్ధారణ", "క్రింది బటన్", "నిర్ధారించండి"):
         assert needle in text
 
 

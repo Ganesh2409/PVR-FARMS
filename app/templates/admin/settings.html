@@ -12,6 +12,15 @@
 </div>
 <label class="check"><input type="checkbox" name="accepting_orders" {{ 'checked' if values.accepting_orders == 'true' }}> Accepting new orders</label>
 <label class="check"><input type="checkbox" name="cod_enabled" {{ 'checked' if values.cod_enabled == 'true' }}> Cash on Delivery switched on (off by default; customers must <i>also</i> be allowed individually on their customer page)</label>
+
+<h3>COD Risk Controls</h3>
+<div class="grid2">
+<div><label>Max COD order amount (₹)</label><input name="cod_max_order_amount" type="number" min="0" step="100" value="{{ values.cod_max_order_amount }}"></div>
+<div><label>Max COD monthly amount per customer (₹)</label><input name="cod_max_monthly_amount" type="number" min="0" step="100" value="{{ values.cod_max_monthly_amount }}"></div>
+<div><label>Failed delivery limit before COD block</label><input name="cod_failed_delivery_limit" type="number" min="1" max="10" value="{{ values.cod_failed_delivery_limit }}"></div>
+</div>
+<label class="check"><input type="checkbox" name="cod_first_order_prepay" {{ 'checked' if values.cod_first_order_prepay == 'true' }}> Require online payment for first order (new customers must prepay)</label>
+
 <p><button class="btn">Save settings</button></p></form>
 
 <h2>WhatsApp configuration</h2>

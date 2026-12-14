@@ -1,3 +1,4 @@
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
@@ -42,6 +43,12 @@ class Settings(BaseSettings):
     payment_expiry_minutes: int = 30
     bcrypt_rounds: int = 12
     payment_release_on_failed_attempt: bool = False
+
+    # --- COD risk controls ---
+    cod_max_order_amount: Decimal = Decimal("2000")  # max per order
+    cod_max_monthly_amount: Decimal = Decimal("5000")  # max per customer per month
+    cod_first_order_prepay: bool = True  # new customers must prepay first order
+    cod_failed_delivery_limit: int = 2  # auto-block COD after N failed deliveries
 
     @field_validator("database_url")
     @classmethod

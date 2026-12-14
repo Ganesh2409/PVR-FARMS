@@ -16,6 +16,7 @@ from app.models import (ACCEPTED, ACTIVE_STATUSES, ALL_STATUSES, AWAITING_PAYMEN
                         AdminUser, AuditLog, Customer, DeliveryArea, DeliveryDate, DeliverySlot, Order, Payment, Product)
 from app.security import (client_ip, csrf_token, hash_password, login_limiter, verify_csrf, verify_password)
 from app.services import catalog, delivery, notifications, payments
+from app.services.cod_verification import CODVerificationError, resend_verification, check_expired_verifications
 from app.services.core import DEFAULT_SETTINGS, audit, get_all_settings, set_setting
 from app.services.orders import VALID_TRANSITIONS, OrderError, change_delivery_date, change_status
 from app.utils import fmt_date, normalize_indian_mobile, today_ist, utcnow
@@ -45,8 +46,9 @@ def flash(request: Request, msg: str, kind: str = "ok") -> None:
 
 def render(request: Request, name: str, admin: AdminUser | None = None, **ctx):
     flashes = request.session.pop("flash", [])
+    from app.config import get_settings
     return templates.TemplateResponse(request, f"admin/{name}", {
-        "admin": admin, "csrf": csrf_token(request), "flashes": flashes, "statuses": ALL_STATUSES, **ctx})
+        "admin": admin, "csrf": csrf_token(request), "flashes": flashes, "statuses": ALL_STATUSES, "get_settings": get_settings, **ctx})
 
 
 def back(url: str) -> RedirectResponse:
@@ -140,6 +142,16 @@ def overview(request: Request, db: Session = Depends(get_db), admin: AdminUser =
     orders_today = db.scalar(select(func.count(Order.id)).where(Order.created_at >= start_utc))
     low_stock = [p for p in catalog.active_products(db) if p.available_qty < Decimal(p.min_qty)]
     recent = db.scalars(select(Order).order_by(Order.id.desc()).limit(8)).all()
+    
+    # COD reconciliation for today
+    cod_dispatched = db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(
+        Order.status == DISPATCHED, Order.payment_method == "COD"))
+    cod_delivered_today = db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(
+        Order.status == DELIVERED, Order.payment_method == "COD",
+        Order.updated_at >= start_utc))
+    cod_pending = db.scalar(select(func.coalesce(func.sum(Order.total), 0)).where(
+        Order.status.in_(["ACCEPTED", "DISPATCHED"]), Order.payment_method == "COD"))
+    
     stats = {
         "total": sum(counts.values()), "pending": counts.get(PENDING, 0), "accepted": counts.get(ACCEPTED, 0),
         "awaiting": counts.get(AWAITING_PAYMENT, 0),
@@ -149,7 +161,10 @@ def overview(request: Request, db: Session = Depends(get_db), admin: AdminUser =
             Order.status == DISPATCHED, Order.cancel_requested_at.is_not(None))) or 0,
         "delivered": counts.get(DELIVERED, 0), "cancelled": counts.get(CANCELLED, 0) + counts.get(REJECTED, 0),
         "sales": total_sales, "today": orders_today,
-        "pending_deliveries": counts.get(ACCEPTED, 0) + counts.get(DISPATCHED, 0)}
+        "pending_deliveries": counts.get(ACCEPTED, 0) + counts.get(DISPATCHED, 0),
+        "cod_dispatched": cod_dispatched or 0,
+        "cod_delivered_today": cod_delivered_today or 0,
+        "cod_pending": cod_pending or 0}
     return render(request, "overview.html", admin, stats=stats, recent=recent, low_stock=low_stock, nav="overview")
 
 
@@ -405,6 +420,50 @@ async def payment_refund(oid: int, request: Request, db: Session = Depends(get_d
     return back(f"/admin/orders/{oid}")
 
 
+@router.post("/orders/{oid}/cod/resend-verification")
+async def cod_resend_verification(oid: int, request: Request, db: Session = Depends(get_db), admin: AdminUser = Admin, _=Csrf):
+    """Resend COD verification to customer (new OTP or same button)."""
+    o = _get_order(db, oid)
+    if o is None or o.payment_method != "COD" or o.status != "PENDING":
+        flash(request, "Order not eligible for COD verification resend.", "err")
+        return back(f"/admin/orders/{oid}")
+    try:
+        resend_verification(db, o)
+        flash(request, "COD verification resent to customer.")
+    except CODVerificationError as e:
+        flash(request, f"Failed to resend: {e.detail}", "err")
+    return back(f"/admin/orders/{oid}")
+
+
+@router.post("/orders/{oid}/cod/collect")
+async def cod_collect(oid: int, request: Request, db: Session = Depends(get_db), admin: AdminUser = Admin, _=Csrf):
+    """Mark cash collected for a dispatched COD order and mark as delivered."""
+    o = _get_order(db, oid)
+    if o is None or o.payment_method != "COD" or o.status != "DISPATCHED":
+        flash(request, "Order not eligible for cash collection (must be dispatched COD).", "err")
+        return back(f"/admin/orders/{oid}")
+    try:
+        from app.services.orders import change_status, DELIVERED
+        change_status(db, o, DELIVERED, "Cash collected on delivery", actor=admin.username, cancelled_by="ADMIN")
+        o.payment_status = "PAID"
+        db.commit()
+        flash(request, f"Order {o.order_code} marked as delivered with cash collected.")
+        # Notify customer
+        notifications.notify_customer(db, o, "DELIVERED")
+    except Exception as e:
+        db.rollback()
+        flash(request, f"Failed to mark collected: {e}", "err")
+    return back(f"/admin/orders/{oid}")
+
+
+@router.post("/maintenance/cod-expired")
+async def cod_expired_maintenance(request: Request, db: Session = Depends(get_db), admin: AdminUser = Admin, _=Csrf):
+    """Background task: cancel orders where COD verification expired."""
+    count = check_expired_verifications(db)
+    flash(request, f"Processed {count} expired COD verification(s).")
+    return back("/admin")
+
+
 # ------------------------------------------------------------------ delivery management
 @router.get("/delivery", response_class=HTMLResponse)
 def delivery_page(request: Request, db: Session = Depends(get_db), admin: AdminUser = Admin):
@@ -553,13 +612,16 @@ def settings_page(request: Request, db: Session = Depends(get_db), admin: AdminU
 async def settings_save(request: Request, db: Session = Depends(get_db), admin: AdminUser = Admin, _=Csrf):
     form = await request.form()
     for key in DEFAULT_SETTINGS:
-        if key in ("accepting_orders", "cod_enabled"):
+        if key in ("accepting_orders", "cod_enabled", "cod_first_order_prepay"):
             set_setting(db, key, "true" if form.get(key) == "on" else "false")
         elif key == "admin_notify_phone":
             raw = str(form.get(key, "")).strip()
             set_setting(db, key, (normalize_indian_mobile(raw) or raw) if raw else "")
         elif key == "default_language":
             set_setting(db, key, "en" if form.get(key) == "en" else "te")
+        elif key in ("cod_max_order_amount", "cod_max_monthly_amount", "cod_failed_delivery_limit"):
+            val = str(form.get(key, "")).strip()
+            set_setting(db, key, val if val else DEFAULT_SETTINGS[key])
         else:
             set_setting(db, key, str(form.get(key, "")).strip()[:300])
     audit(db, admin.username, "settings_update", "settings", "", ip=client_ip(request))

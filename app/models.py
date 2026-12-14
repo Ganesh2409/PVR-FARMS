@@ -54,6 +54,10 @@ class Customer(TimestampMixin, Base):
     village_id: Mapped[int | None] = mapped_column(ForeignKey("delivery_areas.id"))
     channel: Mapped[str] = mapped_column(String(12), default="whatsapp")  # whatsapp | simulator
     cod_allowed: Mapped[bool] = mapped_column(Boolean, default=False)  # Cash on Delivery for selected customers
+    # COD risk tracking
+    cod_total_this_month: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
+    cod_last_month_reset: Mapped[date] = mapped_column(Date, default=date.today)
+    cod_failed_deliveries: Mapped[int] = mapped_column(Integer, default=0)
     orders: Mapped[list["Order"]] = relationship(back_populates="customer", order_by="Order.id.desc()")
     village: Mapped["DeliveryArea | None"] = relationship()
 
@@ -117,6 +121,7 @@ class DeliveryArea(TimestampMixin, Base):
     name_te: Mapped[str] = mapped_column(String(120), default="")
     delivery_charge: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal("0"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    cod_enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # allow COD for this area
 
     def name(self, lang: str) -> str:
         return self.name_te if lang == "te" and self.name_te else self.name_en
@@ -175,6 +180,13 @@ class Order(TimestampMixin, Base):
     cancel_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime)  # customer asked to cancel a dispatched order
     confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)  # admin verified/confirmed (ACCEPTED)
     confirmed_by: Mapped[str | None] = mapped_column(String(60))
+    # COD verification fields
+    cod_verification_method: Mapped[str | None] = mapped_column(String(10))  # OTP | BUTTON
+    cod_verification_code: Mapped[str | None] = mapped_column(String(6))
+    cod_verification_sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    cod_verification_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    cod_verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    cod_verification_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     customer: Mapped[Customer] = relationship(back_populates="orders")
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
     reservations: Mapped[list["InventoryReservation"]] = relationship(back_populates="order")

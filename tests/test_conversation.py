@@ -36,9 +36,9 @@ def test_full_english_journey_creates_order(chat, db):
     o = orders(db)[0]
     assert re.fullmatch(r"MF-\d{8}-\d{4}", o.order_code)
     assert o.status == "PENDING" and o.total == Decimal("150.00") and o.payment_method == "COD"
-    # COD is only an acknowledgement: the family must call and confirm first
-    assert "Your PVR Farms order has been received successfully." in chat.text and o.order_code in chat.text
-    assert "waiting for confirmation" in chat.text and "call you shortly" in chat.text
+    # New flow: verification message sent instead of "received successfully"
+    assert "COD verification required" in chat.text and o.order_code in chat.text
+    assert "Tap the button below to confirm your order" in chat.text
     assert "successfully placed" not in chat.text and o.confirmed_at is None
     inv = db.scalar(select(Inventory).where(Inventory.product_id == 1))
     assert inv.quantity_reserved == Decimal("2") and inv.quantity_on_hand == Decimal("200")
@@ -48,8 +48,9 @@ def test_full_telugu_journey(chat, db):
     drive_to_review(chat, "te")
     assert "మొత్తం ₹150" in chat.last[0].body
     chat.pick("confirm_order")
-    assert "మీ PVR Farms ఆర్డర్ మాకు అందింది" in chat.text
-    assert "ఇంకా నిర్ధారణ కాలేదు" in chat.text and "ఫోన్ చేస్తారు" in chat.text
+    o = orders(db)[0]
+    assert "PVR Farms" in chat.text and o.order_code in chat.text
+    assert "COD నిర్ధారణ" in chat.text and "క్రింది బటన్" in chat.text
 
 
 def test_snapshot_survives_price_change(chat, db):
@@ -144,8 +145,9 @@ def test_full_day_is_not_offered(chat, db):
 def test_duplicate_confirmation_creates_single_order(chat, db):
     drive_to_review(chat)
     chat.pick("confirm_order")
-    chat.pick("confirm_order")  # stale button pressed again
-    assert "already been placed" in chat.text
+    chat.pick("confirm_order")  # stale button pressed again - now in COD_VERIFICATION state
+    # Should show verification message again (not "already placed")
+    assert "COD verification required" in chat.text
     assert len(orders(db)) == 1
     assert db.scalar(select(Inventory.quantity_reserved).where(Inventory.product_id == 1)) == Decimal("2")
 

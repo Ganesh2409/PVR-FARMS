@@ -216,6 +216,9 @@ def change_status(db: Session, order: Order, new_status: str, reason: str | None
             order.reject_reason = reason.strip()
         if new_status == CANCELLED:
             order.cancel_reason = (reason or "").strip() or None
+            # Track failed COD delivery if order was dispatched and cancelled
+            if order.payment_method == "COD" and prev == DISPATCHED and order.customer:
+                order.customer.cod_failed_deliveries = (order.customer.cod_failed_deliveries or 0) + 1
         order.status = new_status
         order.updated_at = utcnow()
         pay = order.payment

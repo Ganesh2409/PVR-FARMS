@@ -11,6 +11,10 @@ DEFAULT_SETTINGS = {
     "default_language": "te",
     "accepting_orders": "true",
     "cod_enabled": "false",
+    "cod_max_order_amount": "2000",
+    "cod_max_monthly_amount": "5000",
+    "cod_first_order_prepay": "true",
+    "cod_failed_delivery_limit": "2",
     "admin_notify_phone": "",
 }
 

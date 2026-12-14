@@ -249,7 +249,27 @@ T: dict[str, dict[str, str]] = {
     "n_CANCELLED": {"te": "నమస్కారం {name} గారు! మీ ఆర్డర్ {order_id} రద్దు చేయబడింది. {reason}",
                     "en": "Hello {name}! Your order {order_id} has been cancelled. {reason}"},
     "n_DATE_CHANGED": {"te": "నమస్కారం {name} గారు! మీ ఆర్డర్ {order_id} డెలివరీ తేదీ {date} కి మార్చబడింది.",
-                       "en": "Hello {name}! The delivery date of your order {order_id} has been changed to {date}."},
+                        "en": "Hello {name}! The delivery date of your order {order_id} has been changed to {date}."},
+    # --- COD verification ---
+    "cod_verify_otp": {"te": "మీ {farm} ఆర్డర్ {order_id} ({product}, ₹{total}, {date} డెలివరీ) కోసం COD నిర్ధారణ అవసరం.\n\nమీ OTP: {otp}\n\nదయచేసి ఈ OTP టైప్ చేయండి. ఇది 2 గంటలు వరకు వర్తిస్తుంది. మీ ఆర్డర్ నిర్ధారణ వరకు ఉంచబడింది.",
+                        "en": "COD verification required for your {farm} order {order_id} ({product}, ₹{total}, delivery {date}).\n\nYour OTP: {otp}\n\nPlease reply with this OTP. It expires in 2 hours. Your order is held until verified."},
+    "cod_verify_button": {"te": "మీ {farm} ఆర్డర్ {order_id} ({product}, ₹{total}, {date} డెలివరీ) కోసం COD నిర్ధారణ చేయండి.\n\nక్రింది బటన్ నొక్కి మీ ఆర్డర్ నిర్ధారించండి. 2 గంటలు వరకు వర్తిస్తుంది.",
+                        "en": "COD verification required for your {farm} order {order_id} ({product}, ₹{total}, delivery {date}).\n\nTap the button below to confirm your order. Valid for 2 hours. Your order is held until verified."},
+    "cod_verify_otp_prompt": {"te": "దయచేసి మీ OTP టైప్ చేయండి (4 అంకెల సంఖ్య).", "en": "Please type your OTP (4-digit code)."},
+    "cod_verify_invalid_otp": {"te": "తప్పు OTP. మీకు {remaining} ప్రయత్నాలు మిగిలాయి.", "en": "Invalid OTP. You have {remaining} attempts left."},
+    "cod_verify_max_attempts": {"te": "చాలా తప్పు ప్రయత్నాలు. మీ ఆర్డర్ రద్దు చేయబడింది.", "en": "Too many failed attempts. Your order has been cancelled."},
+    "cod_verify_expired": {"te": "నిర్ధారణ కాలం ముగిసింది. మీ ఆర్డర్ రద్దు చేయబడింది. మళ్లీ ఆర్డర్ చేయాలంటే 'మెనూ' అని 보내ండి.", "en": "Verification time expired. Your order has been cancelled. Send 'menu' to order again."},
+    "cod_verify_confirmed": {"te": "ధన్యవాదాలు! మీ ఆర్డర్ {order_id} విజయవంతంగా నిర్ధారించబడింది. మా వాళ్ళు త్వరలో మీ దగ్గర చేరుతారు.", "en": "Thank you! Your order {order_id} has been confirmed. Our team will reach you soon."},
+    "cod_verify_declined": {"te": "మీ ఆర్డర్ {order_id} మీరు నిర్ధారించలేదు, కాబట్టి రద్దు చేయబడింది.", "en": "You did not confirm order {order_id}, so it has been cancelled."},
+    "cod_verify_resent": {"te": "మలు కొత్త నిర్ధారణ మెసేజ్ పంపబడింది. దయచేసి 다시 응답하십시오.", "en": "A new verification message has been sent. Please respond again."},
+    "btn_cod_confirm_yes": {"te": "✅ అవును, నీ ఆర్డర్", "en": "✅ Yes, confirm"},
+    "btn_cod_confirm_no": {"te": "❌ కాదు, రద్దు", "en": "❌ No, cancel"},
+    # COD limit errors
+    "cod_limit_first_order": {"te": "మీ మొదటి ఆర్డర్‌కు COD అందుబాటులో లేదు. దయచేసి ఆన్‌లైన్ చెల్లించండి.", "en": "COD is not available for your first order. Please pay online."},
+    "cod_limit_order_amount": {"te": "COD ఆర్డర్ మొత్తం ₹{max} కంటే ఎక్కువ ఉండకూడదు. దయచేసి परిమాణం తగ్గించండి లేదా ఆన్‌లైన్ చెల్లించండి.", "en": "COD order total cannot exceed ₹{max}. Reduce quantity or pay online."},
+    "cod_limit_monthly": {"te": "మీ ఈ నెల COD ఖర్చు ₹{max}aird를 초과했습니다. దయచేసి ఆన్‌లైన్ చెల్లించండి.", "en": "Your monthly COD spending ₹{max} exceeded. Please pay online."},
+    "cod_limit_failed_delivery": {"te": "మీకు COD అనుమతించబడలేదు. దయచేసి ఆన్‌లైన్ చెల్లించండి.", "en": "COD not allowed due to previous failed deliveries. Please pay online."},
+    "cod_limit_area_disabled": {"te": "మీ ఊరికి COD అందుబాటులో లేదు. దయచేసి ఆన్‌లైన్ చెల్లించండి.", "en": "COD not available for your area. Please pay online."},
 }
 
 GREETINGS = {"hi", "hii", "hiii", "hello", "hey", "helo", "namaste", "namaskaram", "నమస్కారం", "నమస్తే", "హాయ్", "హలో"}

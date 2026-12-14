@@ -3,6 +3,14 @@
 <h1>{{ c.name or c.whatsapp_number|phone }}</h1>
 <div class="card"><dl class="kv"><dt>WhatsApp</dt><dd>{{ c.whatsapp_number|phone }}</dd><dt>Alt. phone</dt><dd>{{ (c.alt_phone|phone) or '-' }}</dd>
 <dt>Language</dt><dd>{{ {'te':'తెలుగు','en':'English'}.get(c.language, '-') }}</dd><dt>Channel</dt><dd>{{ c.channel }}</dd><dt>First seen</dt><dd>{{ c.created_at|fdt }} IST</dd></dl></div>
+
+<div class="card" style="margin-top:1rem"><dl class="kv">
+<dt>COD Allowed</dt><dd>{{ '✅ Yes' if c.cod_allowed else '❌ No' }}</dd>
+<dt>COD This Month</dt><dd>₹{{ (c.cod_total_this_month or 0)|money }}</dd>
+<dt>COD Month Reset</dt><dd>{{ c.cod_last_month_reset|fdate if c.cod_last_month_reset else '-' }}</dd>
+<dt>Failed Deliveries</dt><dd>{{ c.cod_failed_deliveries or 0 }} (limit: {{ get_settings().cod_failed_delivery_limit }})</dd>
+</dl></div>
+
 <form method="post" action="/admin/customers/{{ c.id }}/cod" class="card inline" style="margin-top:1rem"><input type="hidden" name="csrf_token" value="{{ csrf }}">
 <label class="check"><input type="checkbox" name="cod_allowed" {{ 'checked' if c.cod_allowed }}> Allow Cash on Delivery for this customer</label><button class="btn sm">Save</button></form>
 <h2>Order history ({{ c.orders|length }})</h2>

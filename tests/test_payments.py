@@ -97,6 +97,9 @@ def test_each_checkout_gets_a_unique_session_and_token(db):
 @pytest.mark.parametrize("global_on,customer_on,offered", [(False, True, False), (True, False, False), (True, True, True)])
 def test_cod_needs_global_switch_and_per_customer_flag(db, global_on, customer_on, offered):
     set_setting(db, "cod_enabled", "true" if global_on else "false")
+    # Disable first-order prepay for the test where COD should be offered
+    if offered:
+        set_setting(db, "cod_first_order_prepay", "false")
     db.add(Customer(whatsapp_number=PHONE, channel="simulator", cod_allowed=customer_on))
     db.commit()
     chat = Chat(db)
@@ -114,7 +117,7 @@ def test_cod_flow_still_works_when_allowed(db):
     assert "Cash on Delivery" in chat.last[0].body and "Confirm Order" in " ".join(o.title for m in chat.last for o in m.options)
     chat.pick("confirm_order")
     o = db.scalar(select(Order))
-    assert o.status == PENDING and o.payment_method == "COD" and "waiting for confirmation" in chat.text
+    assert o.status == PENDING and o.payment_method == "COD" and "COD verification required" in chat.text
     assert db.scalar(select(func.count(Payment.id))) == 0
 
 
